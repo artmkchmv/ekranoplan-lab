@@ -66,7 +66,7 @@
 
     Object.assign(st, { b: preset.b, chord: preset.chord, shape: preset.shape, endplates: preset.endplates,
                         massBase: preset.massBase, payload: preset.payload, V: preset.V, h: preset.h,
-                        wind: preset.wind, enginePct: 100 });
+                        wind: preset.wind, launch: preset.launch || 0, enginePct: 100 });
 
     st.mode = preset.kind === 'glider' ? 'glide' : 'fixed';
     st.alpha = preset.alpha !== null ? preset.alpha : roundTo(P.trimAlpha(cfg(), st.h, airV(), weight()) || 4, 0.25);
@@ -91,6 +91,10 @@
     delta: '<svg viewBox="0 0 34 16"><path d="M17 2 33 14 1 14z"/></svg>'
   };
 
+  // 10 → «10°», 5,5 → «5,5°», 5,25 → «5,25°» (лишний ноль убираем только после запятой)
+  const fDeg = v => (v % 1 ? num(v, 2).replace(/0$/, '') : num(v, 0)) + '°';
+  console.assert(fDeg(10) === '10°' && fDeg(5.5) === '5,5°' && fDeg(5.25) === '5,25°', 'fDeg');
+
   function sliderDefs() {
     const g = preset.kind === 'glider', R = preset.ranges;
 
@@ -98,7 +102,8 @@
       ['Полёт', [
         { key: 'h', name: g ? 'Высота запуска' : 'Высота над водой', r: R.h, f: fLen },
         { key: 'V', name: g ? 'Скорость запуска' : 'Скорость над водой', r: R.V, f: fSpeed },
-        { key: 'alpha', name: 'Угол атаки', r: [-2, 14, 0.25], f: v => num(v, v % 1 ? 2 : 0).replace(/,?0+$/, '') + '°' },
+        { key: 'alpha', name: 'Угол атаки', r: [-2, 14, 0.25], f: fDeg },
+        ...(g ? [{ key: 'launch', name: 'Угол запуска', r: [-10, 20, 1], f: fDeg }] : []),
         { key: 'wind', name: 'Ветер', r: R.wind, f: v => (v > 0 ? '+' : '') + num(v, 1) + ' м/с' }
       ]],
       ['Масса', [
@@ -207,8 +212,8 @@
     out.pitch = P.pitchShiftIllustr(c, h);
 
     if (preset.kind === 'glider') {
-      out.g1 = P.glide(c, mass(), st.h, st.V, st.alpha, st.wind, ge);
-      out.g0 = P.glide(c, mass(), st.h, st.V, st.alpha, st.wind, false);
+      out.g1 = P.glide(c, mass(), st.h, st.V, st.alpha, st.wind, ge, st.launch);
+      out.g0 = P.glide(c, mass(), st.h, st.V, st.alpha, st.wind, false, st.launch);
     } else {
       if (out.trim !== null) {
         const rt = P.aero(c, h, Va, out.trim, ge);
@@ -922,18 +927,10 @@
     document.querySelectorAll('.tab').forEach(b => { if (b.dataset.tab === t) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
     document.querySelectorAll('.pane').forEach(p => p.classList.toggle('hidden', p.dataset.pane !== t));
 
-    $('docs').hidden = t !== 'how';
-
     try {
       history.replaceState(null, '', t === 'fly' ? location.pathname : '#' + t);
     } catch (e) {
       /* file:// */
-    }
-
-    if (t === 'how') {
-      Docs.build();
-      window.scrollTo(0, 0);
-      return;
     }
 
     shadowDirty();
@@ -976,7 +973,7 @@
       }
 
       if (t === 'exp')
-        requestAnimationFrame(() => { runExp1(); runExp2(); });
+        requestAnimationFrame(runExp);
 
       setupSurface();
       placeCamera(true);
@@ -1004,161 +1001,29 @@
 
   $('geToggle').onchange = () => { dirty = true; glideAnim = null; wake(); };
 
-  function parsePairs(text) {
-    const out = [];
-
-    text.split(/\r?\n/).forEach(line => {
-      line = line.trim();
-      
-      if (!line || line[0] === '#')
-        return;
-
-      let tok = line.split(/[\s;\t]+/).filter(Boolean);
-
-      if (tok.length === 1 && line.includes(','))
-        tok = line.split(',');
-
-      if (tok.length < 2)
-        return;
-
-      const a = parseFloat(tok[0].replace(',', '.')), b = parseFloat(tok[1].replace(',', '.'));
-
-      if (isFinite(a) && isFinite(b))
-        out.push([a, b]);
+  // Мои опыты (data.js → EXPERIMENT): измеренная дальность и расчёт для тех же условий.
+  function runExp() {
+    const E = window.EXPERIMENT, base = PR.model;
+    const val = (id, d) => { const v = parseFloat($(id).value); return isFinite(v) ? v : d; };
+    const V = Math.max(val('expV', E.V), 0.5), a = val('expA', E.alpha), th = val('expTh', E.launch);
+    const rows = E.models.map(md => {
+      const c = { b: base.b, chord: base.chord, shape: md.shape, endplates: md.endplates, cd0: base.cd0, clmax: base.clmax, alpha0: base.alpha0 };
+      const mean = md.runs.reduce((s, x) => s + x, 0) / md.runs.length;
+      const sim = P.glide(c, md.m, E.h, V, a, 0, true, th), sim0 = P.glide(c, md.m, E.h, V, a, 0, false, th);
+      return { md, mean, sim: sim.ok ? sim.dist * 100 : NaN, sim0: sim0.ok ? sim0.dist * 100 : NaN };
     });
-
-    return out.sort((p, q) => p[0] - q[0]);
+    const max = Math.max(...rows.flatMap(r => [r.mean, r.sim]).filter(isFinite), 1);
+    const bar = (v, cls) => `<span class="xbar ${cls}" style="width:${isFinite(v) ? v / max * 100 : 0}%"></span>`;
+    const order = key => rows.filter(r => !r.md.endplates).sort((p, q) => p[key] - q[key]).map(r => r.md.short).join(' &lt; ');
+    const d = r => isFinite(r.sim) ? (r.mean - r.sim >= 0 ? '+' : '') + num((r.mean - r.sim) / r.sim * 100, 0) + ' %' : '—';
+    $('expTable').innerHTML = `<table class="tbl"><tr><th>Модель</th><th>Запуски, см</th><th>Опыт, среднее</th><th>Расчёт</th><th>Без экрана</th><th>Опыт − расчёт</th></tr>
+      ${rows.map(r => `<tr><td>${r.md.name}</td><td>${r.md.runs.join(', ')}</td><td><b>${num(r.mean, 1)}</b></td><td>${isFinite(r.sim) ? num(r.sim, 0) : 'взлетает вверх'}</td><td>${isFinite(r.sim0) ? num(r.sim0, 0) : '—'}</td><td>${d(r)}</td></tr>`).join('')}</table>
+      <div class="xbars">${rows.map(r => `<div class="xrow"><span class="xname">${r.md.short}</span><div>${bar(r.mean, 'meas')}${bar(r.sim, 'calc')}</div></div>`).join('')}
+        <p class="muted small"><span class="xkey meas"></span> опыт (среднее) <span class="xkey calc"></span> расчёт</p></div>
+      <p class="small">По дальности, от меньшей к большей: опыт — <b>${order('mean')}</b>; расчёт — <b>${order('sim')}</b>.</p>
+      <p class="muted small">Расчёт: скорость ${num(V, 2)} м/с, угол атаки ${fDeg(a)}, угол запуска ${fDeg(th)}, высота ${num(E.h * 100, 0)} см. «Без экрана» — та же модель, если бы пол не помогал крылу.</p>`;
   }
-
-  function modelCfg() {
-    const p = PR.model;
-    return presetId === 'model' ? { c: cfg(), m: mass(), V: st.V, alpha: st.alpha, wind: st.wind }
-      : { c: { b: p.b, chord: p.chord, shape: p.shape, endplates: p.endplates, cd0: p.cd0, clmax: p.clmax, alpha0: p.alpha0 }, m: p.massBase, V: p.V, alpha: p.alpha, wind: 0 };
-  }
-
-  function runExp1() {
-    const data = parsePairs($('exp1Data').value);
-    const M = modelCfg();
-    const curve1 = [], curve0 = [];
-    const hMax = Math.max(60, ...data.map(d => d[0]));
-
-    for (let i = 0; i <= 40; i++) {
-      const hc = 0.5 + (hMax - 0.5) * i / 40;
-      
-      curve1.push([hc, P.glide(M.c, M.m, hc / 100, M.V, M.alpha, M.wind, true).dist * 100]);
-      curve0.push([hc, P.glide(M.c, M.m, hc / 100, M.V, M.alpha, M.wind, false).dist * 100]);
-    }
-
-    Charts.line($('expChart1'), {
-      series: [{ data: curve1, color: '#8cc8ee', label: 'с экраном' }, { data: curve0, color: '#6b747e', label: 'без экрана', dash: [6, 4] },
-               { data: data, color: '#ff6f66', label: 'опыт', points: true }],
-      xlabel: 'высота запуска, см', ylabel: 'дальность, см', xmin: 0
-    });
-
-    if (!data.length) {
-      $('exp1Table').innerHTML = '<p class="muted small">Впишите данные слева и нажмите «Рассчитать».</p>';
-      return;
-    }
-
-    let e1 = 0, e0 = 0;
-
-    const rows = data.map(([hc, d]) => {
-      const s1 = P.glide(M.c, M.m, hc / 100, M.V, M.alpha, M.wind, true).dist * 100;
-      const s0 = P.glide(M.c, M.m, hc / 100, M.V, M.alpha, M.wind, false).dist * 100;
-
-      e1 += Math.abs(d - s1);
-      e0 += Math.abs(d - s0);
-
-      return `<tr><td>${num(hc, 1)}</td><td>${num(d, 0)}</td><td>${num(s1, 0)}</td><td>${num(s0, 0)}</td><td>${num((d - s1) / s1 * 100, 0)} %</td></tr>`;
-    }).join('');
-
-    const closer = e1 < e0 ? '<b class="good">ближе к расчёту с экраном</b>' : '<b class="warn">ближе к расчёту без экрана</b>';
-
-    $('exp1Table').innerHTML = `<table class="tbl"><tr><th>Высота, см</th><th>Опыт, см</th><th>С экраном</th><th>Без экрана</th><th>Разница</th></tr>${rows}</table>
-      <p class="small">Точки опыта ${closer}: средняя разница ${num(e1 / data.length, 0)} см против ${num(e0 / data.length, 0)} см.</p>
-      <p class="muted small">Масса ${num(M.m * 1000, 0)} г, скорость запуска ${num(M.V, 1)} м/с, угол атаки ${num(M.alpha, 1)}°.</p>`;
-  }
-
-  function fitExp1() {
-    const data = parsePairs($('exp1Data').value);
-
-    if (!data.length)
-      return;
-
-    const [hc, d] = data[data.length - 1];
-    const M = modelCfg();
-    let lo = 1, hi = 15;
-
-    const f = V => P.glide(M.c, M.m, hc / 100, V, M.alpha, M.wind, true).dist * 100 - d;
-
-    if (f(lo) > 0 || f(hi) < 0) {
-      $('exp1Table').innerHTML = '<p class="bad small">Скорость подобрать не удалось: проверьте массу и угол атаки во вкладке «Полёт».</p>';
-      return;
-    }
-
-    for (let i = 0; i < 40; i++) {
-      const m = (lo + hi) / 2;
-
-      if (f(m) > 0)
-        hi = m;
-      else
-        lo = m;
-    }
-
-    if (presetId !== 'model')
-      loadPreset('model');
-
-    setSlider('V', roundTo((lo + hi) / 2, 0.1));
-
-    runExp1();
-
-    $('exp1Table').insertAdjacentHTML('afterbegin', `<p class="small">Скорость запуска подобрана: <b>${num(st.V, 1)} м/с</b>. При ней расчёт совпадает с опытом на высоте ${num(hc, 0)} см.</p>`);
-  }
-
-  function runExp2() {
-    const data = parsePairs($('exp2Data').value);
-
-    const M = modelCfg(), a = parseFloat($('rigAlpha').value) || 8;
-
-    const help = gap => (P.aero(M.c, gap / 100, 5, a, true).L / P.aero(M.c, gap / 100, 5, a, false).L - 1) * 100;
-
-    const curve = [];
-
-    for (let i = 0; i <= 40; i++) {
-      const g = 0.5 + 9.5 * i / 40;
-      curve.push([g, help(g)]);
-    }
-
-    Charts.line($('expChart2'), {
-      series: [{ data: curve, color: '#5fd49a', label: 'расчёт' }, { data: data, color: '#ff6f66', label: 'опыт', points: true }],
-      xlabel: 'зазор до «земли», см', ylabel: 'помощь экрана, %', xmin: 0
-    });
-
-    $('exp2Table').innerHTML = data.length ? `<table class="tbl"><tr><th>Зазор, см</th><th>Опыт, %</th><th>Расчёт, %</th></tr>${data.map(([g, h]) => `<tr><td>${num(g, 1)}</td><td>${num(h, 0)}</td><td>${num(help(g), 0)}</td></tr>`).join('')}</table>` : '';
-  }
-
-  $('exp1Run').onclick = runExp1;
-  $('exp1Fit').onclick = fitExp1;
-  $('exp2Run').onclick = runExp2;
-
-  $('exp1Example').onclick = () => {
-    $('exp1Data').value = '# Выдуманные числа, только пример\n3 182\n6 216\n12 261\n24 334\n48 465';
-    $('exp2Data').value = '# Выдуманные числа, только пример\n8 2\n4 6\n2 15\n1 38';
-
-    runExp1();
-    runExp2();
-  };
-
-  $('exp1File').onchange = e => {
-    const f = e.target.files[0];
-
-    if (!f)
-      return;
-
-    const rd = new FileReader();
-    rd.onload = () => { $('exp1Data').value = rd.result; runExp1(); };
-    rd.readAsText(f, 'utf-8');
-  };
+  ['expV', 'expA', 'expTh'].forEach(id => $(id).oninput = runExp);
 
   const sel = $('presetSel');
   sel.innerHTML = Object.entries(PR).map(([k, p]) => `<option value="${k}">${p.name}</option>`).join('');
@@ -1185,7 +1050,7 @@
 
   let running = false, stageOnScreen = true, lastInput = performance.now(), lastFrame = 0, vsync = 16.7, lastRaf = 0;
 
-  const canRun = () => !document.hidden && tab !== 'how' && stageOnScreen;
+  const canRun = () => !document.hidden && stageOnScreen;
 
   function wake() {
     if (running || !canRun())
@@ -1339,7 +1204,7 @@
       hud = `Высота <b>${fLen(z)}</b>${dyn.touch ? ' · <span class="bad">касание воды</span>' : ''}`;
     } else if (st.mode === 'glide') {
       if (!glideAnim) 
-        glideAnim = { g: P.glide(cfg(), mass(), st.h, st.V, st.alpha, st.wind, geOn()), t: 0, hold: 0, x: 0 };
+        glideAnim = { g: P.glide(cfg(), mass(), st.h, st.V, st.alpha, st.wind, geOn(), st.launch), t: 0, hold: 0, x: 0 };
 
       const A = glideAnim, rate = 0.6, path = A.g.path;
 
@@ -1429,7 +1294,7 @@
 
   const fromHash = () => {
     const h = location.hash.slice(1);
-    const t = ['hangar', 'exp', 'how'].includes(h) ? h : (h === '' ? 'fly' : null);
+    const t = ['hangar', 'exp'].includes(h) ? h : (h === '' ? 'fly' : null);
 
     if (t && t !== tab)
       setTab(t);

@@ -97,8 +97,9 @@ window.Phys = (function () {
     return 25 * (1 - phi) * SHAPES[cfg.shape].cp * (cfg.endplates ? 0.85 : 1);
   }
 
-  function glide(cfg, m, h0, V0, alphaDeg, wind, ge) {
-    let x = 0, z = h0, vx = V0, vz = 0, t = 0;
+  function glide(cfg, m, h0, V0, alphaDeg, wind, ge, launchDeg) {
+    const th = (launchDeg || 0) * Math.PI / 180;   // угол запуска: катапульта наклонена вверх (+) или вниз (−)
+    let x = 0, z = h0, vx = V0 * Math.cos(th), vz = V0 * Math.sin(th), t = 0;
     const dt = 0.0015, W = m * G, path = [[0, z]];
     let n = 0;
 

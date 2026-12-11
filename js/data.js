@@ -11,7 +11,8 @@ window.PRESETS = {
     name: 'Наша модель (35 см)', short: 'Наша модель', style: 'oros', kind: 'glider', surface: 'floor',
     L: 0.35, H: 0.093,
     b: 0.35, chord: 0.07, shape: 'rect', endplates: false,
-    massBase: 0.020, payload: 0, V: 5, h: 0.03, alpha: 6, wind: 0,
+    // как в опытах: 9 г, запуск с 20 см под углом 10°; скорость 2,70 м/с и угол атаки 10° подобраны (скорость не измерялась)
+    massBase: 0.009, payload: 0, V: 2.7, h: 0.2, alpha: 10, launch: 10, wind: 0,
     cd0: 0.05, clmax: 0.9, alpha0: 0, engine: null, energy: null, mtow: null,
     payloadName: 'Груз (монеты)',
     units: { len: 'cm', mass: 'g', speed: 'ms' },
@@ -20,9 +21,9 @@ window.PRESETS = {
     facts: [
       ['Длина и размах', '35 см', 'own', 'в 10 раз меньше модели Самарского университета'],
       ['Площадь крыла', '245 см²', 'own', 'одинаковая у крыльев А, Б, В'],
-      ['Масса', 'около 20 г', 'own', 'взвесить свою модель'],
+      ['Масса', '9 г (с шайбами 10 г)', 'own', 'взвешено'],
       ['Груз', 'до 20 г (монеты)', 'own', ''],
-      ['Скорость запуска', 'около 5 м/с', 'own', 'измерить по видео'],
+      ['Скорость запуска', '2,70 м/с', 'est', 'подобрана по модели А, не измерялась'],
       ['Сопротивление корпуса Cx₀', '0,05', 'est', 'типичное для лёгкой модели'],
     ]
   },
@@ -169,3 +170,15 @@ window.SOURCES = [
   { n: 16, text: 'Hoerner S. F. Fluid-Dynamic Drag. Hoerner Fluid Dynamics', url: null },
   { n: 17, text: 'Anderson J. D. Fundamentals of Aerodynamics. New York: McGraw-Hill', url: null }
 ];
+
+/* Мои опыты (измерено): четыре модели, высота запуска 20 см, угол запуска 10°,
+   резинка оттянута на 10 см, без балансировки пластилином, по 5 запусков. Дальность в см. */
+window.EXPERIMENT = {
+  h: 0.20, launch: 10, V: 2.70, alpha: 10,
+  models: [
+    { short: 'А', name: 'Модель А (прямоугольное крыло)', shape: 'rect', endplates: false, m: 0.009, runs: [163, 153, 160, 147, 153] },
+    { short: 'Б', name: 'Модель Б (трапеция)', shape: 'taper', endplates: false, m: 0.009, runs: [179, 177, 132, 164, 173] },
+    { short: 'В', name: 'Модель В (треугольное крыло)', shape: 'delta', endplates: false, m: 0.009, runs: [133, 164, 134, 140, 167] },
+    { short: 'А с шайбами', name: 'Модель А с шайбами', shape: 'rect', endplates: true, m: 0.010, runs: [176, 159, 172, 164, 213] }
+  ]
+};
